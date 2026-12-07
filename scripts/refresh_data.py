@@ -124,7 +124,15 @@ def parse_monthly_table_text(text, month, table_format):
             number=int(serial.group(1))
             if 1<=number<=12:
                 if number in seen_serials:
-                    raise ValueError(f"{label}: repeated port serial {number}")
+                    repeated_port=TABLE_PORT_ORDER[number-1]
+                    existing_categories={category for port,category in records if port==repeated_port}
+                    if existing_categories=={"overseas","coastal"}:
+                        # A trailing page number can be interpreted as a row
+                        # serial by PDF text extraction. Ignore only when the
+                        # corresponding port's two data rows are already complete.
+                        active_port=None
+                        continue
+                    raise ValueError(f"{label}: repeated port serial {number} before its rows were complete")
                 seen_serials.add(number)
                 active_port=TABLE_PORT_ORDER[number-1]
                 continue
@@ -172,7 +180,12 @@ def parse_pdf(content,month,url):
             ):
                 continue
             table_format="legacy" if legacy else "modern"
-            parsed=parse_monthly_table_text(page_text,month,table_format)
+            title_match=re.search(
+                r"TABLE\\s*[-–]?\\s*(?:A|1)\\s*:",
+                page_text,re.I
+            )
+            table_text=page_text[title_match.start():] if title_match else page_text
+            parsed=parse_monthly_table_text(table_text,month,table_format)
             scale=1000.0 if legacy else 1.0
             rows=[]
             for port in PORTS:
