@@ -17,7 +17,12 @@ def synthetic_table(table_format, month, target_index, deendayal_coastal):
             overseas_row = "Overseas 5000 6000 11.0 10.0 50000 12.0"
             coastal_target = deendayal_coastal if port == "Deendayal" else 9000
             coastal_row = f"Coastal 4000 {coastal_target} 9.0 10.0 30000 7.0"
-        lines.extend([str(serial), port, overseas_row, coastal_row, "Total"])
+        if table_format == "legacy" and port == "Visakhapatnam":
+            lines.extend([str(serial), "Visakhapatna", "m", overseas_row, coastal_row, "Total"])
+        elif table_format == "legacy" and port == "New Mangalore":
+            lines.extend([str(serial), "New", "Mangalore", overseas_row, coastal_row, "Total"])
+        else:
+            lines.extend([str(serial), port, overseas_row, coastal_row, "Total"])
         if serial == 1:
             # KDS and HDC detail rows follow SMP Kolkata; do not treat them
             # as independent authorities in the 12-port panel.
