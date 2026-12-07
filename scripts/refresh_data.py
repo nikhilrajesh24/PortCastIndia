@@ -161,14 +161,17 @@ def parse_monthly_table_text(text, month, table_format):
             continue
 
         if pending_name:
-            combined=pending_name+" "+candidate
-            combined_key=_port_name_key(combined)
-            if combined_key in _NORMALISED_PORT_ALIASES:
-                active_port=_NORMALISED_PORT_ALIASES[combined_key]
+            combined_candidates=[pending_name+" "+candidate,pending_name+candidate]
+            combined_keys=[_port_name_key(value) for value in combined_candidates]
+            exact=next((key for key in combined_keys if key in _NORMALISED_PORT_ALIASES),None)
+            if exact is not None:
+                active_port=_NORMALISED_PORT_ALIASES[exact]
                 pending_name=""
                 continue
-            if any(alias.startswith(combined_key) for alias in _NORMALISED_PORT_ALIASES if combined_key):
-                pending_name=combined
+            partial=next((value for value,key in zip(combined_candidates,combined_keys)
+                          if key and any(alias.startswith(key) for alias in _NORMALISED_PORT_ALIASES)),None)
+            if partial is not None:
+                pending_name=partial
                 continue
             pending_name=""
 
