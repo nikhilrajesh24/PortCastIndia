@@ -1,6 +1,6 @@
 import pandas as pd
 from scripts.refresh_data import (
-    PORTS, TABLE_PORT_ORDER, ALIASES, month_from_text,
+    PORTS, ALIASES, month_from_text,
     find_month_column, has_monthly_cargo_table, parse_monthly_table_text,
 )
 
@@ -8,7 +8,7 @@ def synthetic_table(table_format, month, target_index, deendayal_coastal):
     lines = ["TABLE-A : PORT-WISE MONTHLY CARGO TRAFFIC HANDLED" if table_format == "legacy"
              else "TABLE-1 : Major Port-wise Monthly Cargo handled"]
     lines.append(month.strftime("%B %Y"))
-    for serial, port in enumerate(TABLE_PORT_ORDER, start=1):
+    for serial, port in enumerate(PORTS, start=1):
         if table_format == "legacy":
             overseas_row = "Overseas 5000 10.0 6000 11.0 50000 12.0"
             coastal_target = deendayal_coastal if port == "Deendayal" else 9000
