@@ -12,9 +12,10 @@ Monthly multivariate cargo forecasting for India's 12 major ports. No user CSV u
 
 Source archive: https://shipmin.gov.in/publication/trw-publication
 
-## Refresh cadence
-- Daily archive check: 03:17 UTC (08:47 IST).
+## Refresh status
+- Automatic schedule is temporarily paused while the historic PDF parser is validated against the full archive.
 - Manual trigger: GitHub → Actions → Refresh MoPSW monthly cargo data → Run workflow.
+- Parser changes trigger an integration run. Re-enable the daily schedule only after a complete verified backfill.
 - Cargo observations remain monthly and publication-lagged. Daily checks do not imply live vessel data.
 
 ## Setup
