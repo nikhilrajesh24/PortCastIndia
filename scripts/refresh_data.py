@@ -92,40 +92,53 @@ def parse_pdf(content,month,url):
         if not (modern or legacy):
             raise ValueError(f"{label}: expected monthly major-port table missing")
         scale=1000.0 if re.search(r"in\s*['’]?000['’]?\s*tonnes",full,re.I) else 1.0
-        candidate_tables=[]
-        for page in pdf.pages:
-            candidate_tables.extend(page.extract_tables() or [])
+
+        # Important: earlier report pages contain charts/tables with the same
+        # month label. Select the page that explicitly contains the formal
+        # Table-1/Table-A title, not the first table with a matching month.
+        selected_tables=[]
+        for page_number,page in enumerate(pdf.pages):
+            page_text=page.extract_text() or ""
+            has_target_title=has_monthly_cargo_table(page_text) or bool(
+                re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT\s*[-–]?\s*WISE\s+MONTHLY\s+CARGO\s+TRAFFIC\s+HANDLED",page_text,re.I)
+            )
+            if has_target_title:
+                selected_tables.extend(page.extract_tables() or [])
+        if not selected_tables:
+            raise ValueError(f"{label}: formal Table-1 page found in text but its table could not be extracted")
+
         selected=None
         month_col=None
-        for table in candidate_tables:
-            found_col, found_status=find_month_column(table,month)
+        for table in selected_tables:
+            found_col,found_status=find_month_column(table,month)
             if found_col is not None:
                 selected=table
                 month_col=found_col
                 status=found_status
                 break
         if selected is None:
-            raise ValueError(f"{label}: report-month Cargo handled column not found in extracted table")
-        # Cargo category is the third logical column in both report formats.
-        category_col=2
+            raise ValueError(f"{label}: report-month Cargo handled column not found on the formal monthly table page")
+
+        # The source table's first three columns are S.No., port, and cargo
+        # category. Detect category text directly to tolerate PDF cell merges.
         active_port=None
         for row in selected:
             cells=[" ".join(str(value or "").replace("\n"," ").split()).strip() for value in row]
-            if len(cells)<=max(month_col,category_col,1):
+            cat_index=next((i for i,value in enumerate(cells[:5]) if value.lower() in {"overseas","coastal"}),None)
+            if cat_index is None:
                 continue
-            category=cells[category_col].lower()
-            if category not in {"overseas","coastal"}:
-                continue
-            port_cell=cells[1].strip().lower()
+            category=cells[cat_index].lower()
+            port_cell=cells[1].strip().lower() if len(cells)>1 else ""
             port_key=re.sub(r"\s+port(?:\s+authority)?$","",port_cell)
-            if port_cell:
-                if port_key in {"kds","hdc"}:
-                    active_port=None
-                elif port_key in ALIASES:
-                    active_port=ALIASES[port_key]
-                elif port_key not in {"","name of ports"}:
-                    active_port=None
+            if port_key in {"kds","hdc"}:
+                active_port=None
+            elif port_key in ALIASES:
+                active_port=ALIASES[port_key]
+            elif port_cell and port_key not in {"","name of ports"} and not re.fullmatch(r"\(?\d+\)?",port_key):
+                active_port=None
             if active_port is None:
+                continue
+            if len(cells)<=month_col:
                 continue
             token=cells[month_col].replace(",","").strip()
             if not re.fullmatch(r"-?\d+(?:\.\d+)?",token):
@@ -134,10 +147,11 @@ def parse_pdf(content,month,url):
             if key in records:
                 raise ValueError(f"{label}: duplicate port/category row {key}")
             records[key]=float(token)*scale
+
     expected={(port,cat) for port in PORTS for cat in ("overseas","coastal")}
     if set(records)!=expected:
         missing=sorted(expected-set(records))
-        raise ValueError(f"{label}: parsed {len(records)}/24 monthly values; missing={missing}")
+        raise ValueError(f"{label}: parsed {len(records)}/24 monthly values on Table-1 page; missing={missing}")
     rows=[]
     for port in PORTS:
         overseas=records[(port,"overseas")]
