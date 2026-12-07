@@ -1,40 +1,24 @@
-# PortCast India — Streamlit app
+# PortCast India
 
-## Run locally
-```bash
-python -m venv .venv
-# Windows:
-.venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
-```
+Monthly multivariate cargo forecasting for India's 12 major ports. No user CSV upload, column mapping, API key or paid service is required.
 
-## Deploy free on Streamlit Community Cloud
-1. Create a GitHub repository and upload `app.py`, `requirements.txt`, and this README.
-2. Open Streamlit Community Cloud and connect the repository.
-3. Set the main file path to `app.py`.
-4. Deploy. No API key or paid service is required.
+## Automatic data flow
+- GitHub Actions checks the Ministry of Ports, Shipping and Waterways (MoPSW) TRW archive daily.
+- New official major-port monthly PDFs are downloaded and parsed.
+- Only the report-month port-wise overseas/coastal cargo table is used. Annual charts, financial-year cumulative columns and non-major-port reports are excluded.
+- The refresh is accepted only if all 12 major port authorities and both cargo categories are present (24 values). KDS/HDC are excluded as sub-units of SMP Kolkata.
+- The source URL, report status and PDF SHA-256 are stored with each observation.
+- The validated dataset is committed as CSV and a JSON feed. Streamlit fetches the JSON feed over HTTPS; users do not upload anything.
 
-## Input CSV
-Required columns:
-- `date` — YYYY-MM-DD (monthly timestamp)
-- `port`
-- `overseas_cargo_tonnes`
-- `coastal_cargo_tonnes`
+Source archive: https://shipmin.gov.in/publication/trw-publication
 
-Optional:
-- `total_cargo_tonnes` — if absent, calculated as overseas + coastal
-- `data_status` — provisional / advance estimate / final / unspecified
-- `source_report` — report title or source URL
+## Refresh cadence
+- Daily archive check: 03:17 UTC (08:47 IST).
+- Manual trigger: GitHub → Actions → Refresh MoPSW monthly cargo data → Run workflow.
+- Cargo observations remain monthly and publication-lagged. Daily checks do not imply live vessel data.
 
-One row per port per month. Use tonnes consistently. The app flags duplicate port-month rows, missing values, negative values, and discrepancies between reported total and component sum.
+## Setup
+Deploy on Streamlit Community Cloud with main file path app.py. Ensure repository Settings → Actions → General → Workflow permissions allows read and write access to contents. No secrets are needed.
 
-## Model design
-- VAR: joint statistical model across the overseas/coastal cargo series.
-- Random Forest: pooled multi-output ML using lagged values of every selected series and calendar seasonality.
-- Chronological expanding-window backtesting; no random train/test split.
-- Forecast total cargo is derived as forecast overseas + forecast coastal.
-- The app intentionally blocks training when the selected monthly panel has missing observations or insufficient history.
-
-## Important
-This is the Streamlit application layer. It does not claim that the Ministry PDF archive has already been exhaustively extracted. Upload a complete, audited monthly panel before model evaluation. No seed or illustrative values are included as real observations.
+## Models
+VAR (statistical), Random Forest (ML), and a feed-forward MLP neural network comparator. Evaluation uses expanding-window chronological backtesting. Total cargo is derived from overseas + coastal cargo. The app does not claim to forecast berth occupancy, vessel waiting times or congestion.
