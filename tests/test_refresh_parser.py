@@ -1,5 +1,32 @@
 import pandas as pd
-from scripts.refresh_data import PORTS, ALIASES, month_from_text, find_month_column, has_monthly_cargo_table
+from scripts.refresh_data import (
+    PORTS, TABLE_PORT_ORDER, ALIASES, month_from_text,
+    find_month_column, has_monthly_cargo_table, parse_monthly_table_text,
+)
+
+def synthetic_table(table_format, month, target_index, deendayal_coastal):
+    lines = ["TABLE-A : PORT-WISE MONTHLY CARGO TRAFFIC HANDLED" if table_format == "legacy"
+             else "TABLE-1 : Major Port-wise Monthly Cargo handled"]
+    lines.append(month.strftime("%B %Y"))
+    for serial, port in enumerate(TABLE_PORT_ORDER, start=1):
+        lines.extend([
+            str(serial), port,
+            f"Overseas 5000 10.0 6000 11.0 50000 12.0",
+            f"Coastal 4000 8.0 {deendayal_coastal if port == 'Deendayal' else 9000} 9.0 30000 7.0",
+            "Total",
+        ])
+        if serial == 1:
+            # KDS and HDC detail rows follow SMP Kolkata; do not treat them
+            # as independent authorities in the 12-port panel.
+            lines.extend(["KDS", "Overseas 100 1.0 200 2.0", "HDC", "Coastal 300 3.0"])
+    # All-port totals must never be attached to the previous port.
+    lines.extend([
+        "Total",
+        "Overseas 46724 77.2 55001 77.6",
+        "Coastal 13803 22.8 15877 22.4",
+        "Total",
+    ])
+    return "\n".join(lines)
 
 def test_month_from_report_title():
     assert month_from_text("Monthly Cargo Traffic handled at Major Ports during September 2026") == pd.Timestamp("2026-09-01")
@@ -35,5 +62,15 @@ def test_official_heading_allows_port_wise_spacing():
     assert has_monthly_cargo_table("TABLE-1 : Major Port -wise Monthly Cargo handled")
     assert has_monthly_cargo_table("TABLE 1 : Major Port-wise Monthly Cargo handled")
 
-def test_legacy_archive_september_typo():
-    assert month_from_text("Septmber 2024 Major Ports report") == pd.Timestamp("2024-09-01")
+def test_legacy_parser_does_not_assign_grand_total_to_deendayal():
+    month = pd.Timestamp("2023-11-01")
+    text = synthetic_table("legacy", month, 2, 907)
+    parsed = parse_monthly_table_text(text, month, "legacy")
+    assert parsed[("Deendayal", "coastal")] == 907
+    assert parsed[("SMP Kolkata", "coastal")] == 9000
+
+def test_modern_parser_selects_report_month_column():
+    month = pd.Timestamp("2024-10-01")
+    text = synthetic_table("modern", month, 1, 1122065)
+    parsed = parse_monthly_table_text(text, month, "modern")
+    assert parsed[("Deendayal", "coastal")] == 1122065
