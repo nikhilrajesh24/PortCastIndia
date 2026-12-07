@@ -81,109 +81,114 @@ def find_month_column(table, month):
     return None, "Status not labelled"
 
 
-def parse_pdf(content,month,url):
+TABLE_PORT_ORDER = [
+    "SMP Kolkata", "Paradip", "Visakhapatnam", "Kamarajar", "Chennai",
+    "V.O. Chidambaranar", "Cochin", "New Mangalore", "Mormugao", "Mumbai",
+    "JNPA", "Deendayal",
+]
+
+def parse_monthly_table_text(text, month, table_format):
+    """Parse row-oriented PDF text, avoiding fragile merged-cell table grids.
+
+    The official Table-A layout (2023/older reports) has two numbers for the
+    prior month before the target-month value: value, share, value, share.
+    The official Table-1 layout has prior-month value then target-month value.
+    """
     label=month.strftime("%B %Y")
+    month_pattern=rf"\b{re.escape(month.strftime('%B'))}\s*,?\s*{month.year}\b"
+    if not re.search(month_pattern,text,re.I):
+        raise ValueError(f"{label}: target month is absent from the monthly table page")
+    target_value_index=2 if table_format=="legacy" else 1
     records={}
-    status="Status not labelled"
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
-        full="\n".join(page.extract_text() or "" for page in pdf.pages)
-        modern=has_monthly_cargo_table(full)
-        legacy=bool(re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT\s*[-–]?\s*WISE\s+MONTHLY\s+CARGO\s+TRAFFIC\s+HANDLED",full,re.I))
-        if not (modern or legacy):
-            raise ValueError(f"{label}: expected monthly major-port table missing")
-        scale=1000.0 if re.search(r"in\s*['’]?000['’]?\s*tonnes",full,re.I) else 1.0
+    active_port=None
+    seen_serials=set()
 
-        # Important: earlier report pages contain charts/tables with the same
-        # month label. Select the page that explicitly contains the formal
-        # Table-1/Table-A title, not the first table with a matching month.
-        selected_tables=[]
-        for page_number,page in enumerate(pdf.pages):
-            page_text=page.extract_text() or ""
-            has_target_title=has_monthly_cargo_table(page_text) or bool(
-                re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT\s*[-–]?\s*WISE\s+MONTHLY\s+CARGO\s+TRAFFIC\s+HANDLED",page_text,re.I)
-            )
-            if has_target_title:
-                selected_tables.extend(page.extract_tables() or [])
-        if not selected_tables:
-            raise ValueError(f"{label}: formal Table-1 page found in text but its table could not be extracted")
+    for raw_line in text.splitlines():
+        line=" ".join(raw_line.replace("\u00a0"," ").split()).strip()
+        if not line:
+            continue
 
-        selected=None
-        month_col=None
-        for table in selected_tables:
-            found_col,found_status=find_month_column(table,month)
-            if found_col is not None:
-                selected=table
-                month_col=found_col
-                status=found_status
-                break
-        if selected is None:
-            raise ValueError(f"{label}: report-month Cargo handled column not found on the formal monthly table page")
+        # All-port and per-port summary rows terminate the previous port block.
+        if re.match(r"^total(?:\s|$)",line,re.I):
+            active_port=None
+            continue
 
-        # The source table's first three columns are S.No., port, and cargo
-        # category. Detect category text directly to tolerate PDF cell merges.
-        active_port=None
-        for row in selected:
-            cells=[" ".join(str(value or "").replace("\n"," ").split()).strip() for value in row]
-            cat_index=next((i for i,value in enumerate(cells[:5]) if value.lower() in {"overseas","coastal"}),None)
-            if cat_index is None:
-                continue
-            category=cells[cat_index].lower()
-            leading_cells=[value.strip().lower() for value in cells[:cat_index]]
-            # The last row block in both report formats is an all-ports
-            # aggregate. It may have a blank port cell, so explicitly clear
-            # the prior active port rather than attributing the aggregate to it.
-            if any(re.fullmatch(r"total",value) for value in leading_cells):
-                active_port=None
-                continue
-            port_cell=cells[1].strip().lower() if len(cells)>1 else ""
-            port_key=re.sub(r"\s+port(?:\s+authority)?$","",port_cell)
-            if port_key in {"kds","hdc"}:
-                active_port=None
-            elif port_key in ALIASES:
-                active_port=ALIASES[port_key]
-            elif port_cell and port_key not in {"","name of ports"} and not re.fullmatch(r"\(?\d+\)?",port_key):
-                active_port=None
-            if active_port is None:
-                continue
-            if len(cells)<=month_col:
-                continue
-            token=cells[month_col].replace(",","").strip()
-            if not re.fullmatch(r"-?\d+(?:\.\d+)?",token):
-                continue
-            key=(active_port,category)
-            value=float(token)*scale
-            if key in records:
-                # Some PDF text/table extractors duplicate a row when a
-                # page has merged cells. Ignore only an exact duplicate;
-                # never resolve conflicting values by taking first/last.
-                if abs(records[key]-value) <= 0.01:
-                    continue
-                raise ValueError(
-                    f"{label}: conflicting duplicate {key}: "
-                    f"{records[key]} vs {value} tonnes"
-                )
-            records[key]=value
+        # KDS/HDC are component dock systems already rolled into SMP Kolkata.
+        if re.match(r"^(?:KDS|HDC)\b",line,re.I):
+            active_port=None
+            continue
 
-    expected={(port,cat) for port in PORTS for cat in ("overseas","coastal")}
+        # Row serials define the stable order printed in the MoPSW tables.
+        serial=re.match(r"^(\d{1,2})(?:\s+|$)(.*)$",line)
+        if serial:
+            number=int(serial.group(1))
+            if 1<=number<=12:
+                if number in seen_serials:
+                    raise ValueError(f"{label}: repeated port serial {number}")
+                seen_serials.add(number)
+                active_port=TABLE_PORT_ORDER[number-1]
+                continue
+
+        category=re.match(r"^(Overseas|Coastal)\b(.*)$",line,re.I)
+        if not category or active_port is None:
+            continue
+        category_name=category.group(1).lower()
+        numeric_tokens=re.findall(r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?",category.group(2))
+        if len(numeric_tokens)<=target_value_index:
+            # If the extractor wraps the row, do not guess or borrow values
+            # from a neighbouring line; fail closed at the final completeness test.
+            continue
+        token=numeric_tokens[target_value_index].replace(",","")
+        value=float(token)
+        key=(active_port,category_name)
+        if key in records:
+            raise ValueError(f"{label}: repeated category row for {key}")
+        if value<0:
+            raise ValueError(f"{label}: negative value for {key}")
+        records[key]=value
+
+    expected={(port,category) for port in PORTS for category in ("overseas","coastal")}
     if set(records)!=expected:
         missing=sorted(expected-set(records))
-        raise ValueError(f"{label}: parsed {len(records)}/24 monthly values on Table-1 page; missing={missing}")
-    rows=[]
-    for port in PORTS:
-        overseas=records[(port,"overseas")]
-        coastal=records[(port,"coastal")]
-        if overseas<0 or coastal<0:
-            raise ValueError(f"{label}: negative cargo value for {port}")
-        rows.append({
-            "date":month.strftime("%Y-%m-%d"),
-            "port":port,
-            "overseas_cargo_tonnes":overseas,
-            "coastal_cargo_tonnes":coastal,
-            "total_cargo_tonnes":overseas+coastal,
-            "data_status":status,
-            "source_report":url,
-        })
-    return pd.DataFrame(rows)
+        raise ValueError(f"{label}: row-text parser found {len(records)}/24 values; missing={missing}")
+    return records
+
+
+def parse_pdf(content,month,url):
+    label=month.strftime("%B %Y")
+    with pdfplumber.open(io.BytesIO(content)) as pdf:
+        for page in pdf.pages:
+            page_text=page.extract_text() or ""
+            modern=has_monthly_cargo_table(page_text)
+            legacy=bool(re.search(
+                r"TABLE\s*[-–]?\s*A\s*:\s*PORT\s*[-–]?\s*WISE\s+MONTHLY\s+CARGO\s+TRAFFIC\s+HANDLED",
+                page_text,re.I
+            ))
+            if not (modern or legacy):
+                continue
+            if not re.search(
+                rf"\b{re.escape(month.strftime('%B'))}\s*,?\s*{month.year}\b",
+                page_text,re.I
+            ):
+                continue
+            table_format="legacy" if legacy else "modern"
+            parsed=parse_monthly_table_text(page_text,month,table_format)
+            scale=1000.0 if legacy else 1.0
+            rows=[]
+            for port in PORTS:
+                overseas=parsed[(port,"overseas")]*scale
+                coastal=parsed[(port,"coastal")]*scale
+                rows.append({
+                    "date":month.strftime("%Y-%m-%d"),
+                    "port":port,
+                    "overseas_cargo_tonnes":overseas,
+                    "coastal_cargo_tonnes":coastal,
+                    "total_cargo_tonnes":overseas+coastal,
+                    "data_status":"Provisional/advance status stated in source PDF",
+                    "source_report":url,
+                })
+            return pd.DataFrame(rows)
+    raise ValueError(f"{label}: could not find and parse its formal monthly cargo table")
 
 def refresh():
     DATA.mkdir(parents=True,exist_ok=True)
