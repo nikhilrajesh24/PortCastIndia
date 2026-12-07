@@ -34,3 +34,6 @@ def test_legacy_header_month_value_column():
 def test_official_heading_allows_port_wise_spacing():
     assert has_monthly_cargo_table("TABLE-1 : Major Port -wise Monthly Cargo handled")
     assert has_monthly_cargo_table("TABLE 1 : Major Port-wise Monthly Cargo handled")
+
+def test_legacy_archive_september_typo():
+    assert month_from_text("Septmber 2024 Major Ports report") == pd.Timestamp("2024-09-01")
