@@ -141,7 +141,16 @@ def parse_monthly_table_text(text, month, table_format):
             value=float(numeric_tokens[target_value_index].replace(",",""))
             key=(active_port,category_name)
             if key in records:
-                raise ValueError(f"{label}: repeated category row for {key}")
+                previous=records[key]
+                if abs(previous-value)<=0.01:
+                    # Identical repeated text rows can occur when the PDF
+                    # extraction engine overlaps table text objects. Ignore
+                    # only exact repeats; contradictory values still fail.
+                    continue
+                raise ValueError(
+                    f"{label}: conflicting repeated row for {key}: "
+                    f"{previous} vs {value}; extracted line={line!r}"
+                )
             if value<0:
                 raise ValueError(f"{label}: negative value for {key}")
             records[key]=value
