@@ -1,0 +1,12 @@
+{
+  "api_version": "1.0",
+  "source_name": "MoPSW TRW monthly major-port cargo reports",
+  "source_archive_url": "https://shipmin.gov.in/publication/trw-publication",
+  "generated_at_utc": null,
+  "latest_report_month": null,
+  "record_count": 0,
+  "ports": [],
+  "units": "tonnes",
+  "records": [],
+  "status": "awaiting_initial_refresh"
+}
