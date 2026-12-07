@@ -151,9 +151,18 @@ def parse_pdf(content,month,url):
             if not re.fullmatch(r"-?\d+(?:\.\d+)?",token):
                 continue
             key=(active_port,category)
+            value=float(token)*scale
             if key in records:
-                raise ValueError(f"{label}: duplicate port/category row {key}")
-            records[key]=float(token)*scale
+                # Some PDF text/table extractors duplicate a row when a
+                # page has merged cells. Ignore only an exact duplicate;
+                # never resolve conflicting values by taking first/last.
+                if abs(records[key]-value) <= 0.01:
+                    continue
+                raise ValueError(
+                    f"{label}: conflicting duplicate {key}: "
+                    f"{records[key]} vs {value} tonnes"
+                )
+            records[key]=value
 
     expected={(port,cat) for port in PORTS for cat in ("overseas","coastal")}
     if set(records)!=expected:
