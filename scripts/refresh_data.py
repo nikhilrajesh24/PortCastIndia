@@ -128,6 +128,13 @@ def parse_pdf(content,month,url):
             if cat_index is None:
                 continue
             category=cells[cat_index].lower()
+            leading_cells=[value.strip().lower() for value in cells[:cat_index]]
+            # The last row block in both report formats is an all-ports
+            # aggregate. It may have a blank port cell, so explicitly clear
+            # the prior active port rather than attributing the aggregate to it.
+            if any(re.fullmatch(r"total",value) for value in leading_cells):
+                active_port=None
+                continue
             port_cell=cells[1].strip().lower() if len(cells)>1 else ""
             port_key=re.sub(r"\s+port(?:\s+authority)?$","",port_cell)
             if port_key in {"kds","hdc"}:
