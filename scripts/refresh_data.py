@@ -81,18 +81,30 @@ def find_month_column(table, month):
     return None, "Status not labelled"
 
 
-TABLE_PORT_ORDER = [
-    "SMP Kolkata", "Paradip", "Visakhapatnam", "Kamarajar", "Chennai",
-    "V.O. Chidambaranar", "Cochin", "New Mangalore", "Mormugao", "Mumbai",
-    "JNPA", "Deendayal",
-]
+def _port_name_key(value):
+    value=re.sub(r"^\s*\d{1,2}[.)]?\s*","",str(value or ""))
+    value=re.sub(r"\bport\s+authority\b","",value,flags=re.I)
+    return re.sub(r"[^a-z0-9]+"," ",value.lower()).strip()
+
+_NORMALISED_PORT_ALIASES={
+    _port_name_key(alias): canonical for alias,canonical in ALIASES.items()
+}
+_NORMALISED_PORT_ALIASES.update({
+    "visakhapatna":"Visakhapatnam",
+    "vishakhapatnam":"Visakhapatnam",
+    "visakapatnam":"Visakhapatnam",
+    "smp kolkata":"SMP Kolkata",
+    "voc":"V.O. Chidambaranar",
+    "v o c":"V.O. Chidambaranar",
+})
 
 def parse_monthly_table_text(text, month, table_format):
-    """Parse row-oriented PDF text, avoiding fragile merged-cell table grids.
+    """Parse port-labelled rows from the formal MoPSW PDF table page.
 
-    The official Table-A layout (2023/older reports) has two numbers for the
-    prior month before the target-month value: value, share, value, share.
-    The official Table-1 layout has prior-month value then target-month value.
+    Legacy Table-A (older reports) lists prior-month value/share, then the
+    target-month value/share. Modern Table-1 lists prior-month value, then
+    target-month value. Port labels, not numeric row coordinates, identify
+    the authority; this avoids page numbers and wrapped row indices.
     """
     label=month.strftime("%B %Y")
     month_pattern=rf"\b{re.escape(month.strftime('%B'))}\s*,?\s*{month.year}\b"
@@ -101,66 +113,71 @@ def parse_monthly_table_text(text, month, table_format):
     target_value_index=2 if table_format=="legacy" else 1
     records={}
     active_port=None
-    seen_serials=set()
+    pending_name=""
 
     for raw_line in text.splitlines():
         line=" ".join(raw_line.replace("\u00a0"," ").split()).strip()
         if not line:
             continue
 
-        # All-port and per-port summary rows terminate the previous port block.
         if re.match(r"^total(?:\s|$)",line,re.I):
             active_port=None
+            pending_name=""
             continue
 
-        # KDS/HDC are component dock systems already rolled into SMP Kolkata.
         if re.match(r"^(?:KDS|HDC)\b",line,re.I):
             active_port=None
+            pending_name=""
             continue
-
-        # Row serials define the stable order printed in the MoPSW tables.
-        serial=re.match(r"^(\d{1,2})(?:\s+|$)(.*)$",line)
-        if serial:
-            number=int(serial.group(1))
-            if 1<=number<=12:
-                if number in seen_serials:
-                    repeated_port=TABLE_PORT_ORDER[number-1]
-                    existing_categories={category for port,category in records if port==repeated_port}
-                    if existing_categories=={"overseas","coastal"}:
-                        # A trailing page number can be interpreted as a row
-                        # serial by PDF text extraction. Ignore only when the
-                        # corresponding port's two data rows are already complete.
-                        active_port=None
-                        continue
-                    raise ValueError(f"{label}: repeated port serial {number} before its rows were complete")
-                seen_serials.add(number)
-                active_port=TABLE_PORT_ORDER[number-1]
-                continue
 
         category=re.match(r"^(Overseas|Coastal)\b(.*)$",line,re.I)
-        if not category or active_port is None:
+        if category:
+            if active_port is None:
+                continue
+            category_name=category.group(1).lower()
+            numeric_tokens=re.findall(r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?",category.group(2))
+            if len(numeric_tokens)<=target_value_index:
+                continue
+            value=float(numeric_tokens[target_value_index].replace(",",""))
+            key=(active_port,category_name)
+            if key in records:
+                raise ValueError(f"{label}: repeated category row for {key}")
+            if value<0:
+                raise ValueError(f"{label}: negative value for {key}")
+            records[key]=value
             continue
-        category_name=category.group(1).lower()
-        numeric_tokens=re.findall(r"(?<![A-Za-z])[-+]?\d[\d,]*(?:\.\d+)?",category.group(2))
-        if len(numeric_tokens)<=target_value_index:
-            # If the extractor wraps the row, do not guess or borrow values
-            # from a neighbouring line; fail closed at the final completeness test.
+
+        candidate=re.sub(r"^\s*\d{1,2}[.)]?\s*","",line).strip()
+        if not candidate or candidate.isdigit():
             continue
-        token=numeric_tokens[target_value_index].replace(",","")
-        value=float(token)
-        key=(active_port,category_name)
-        if key in records:
-            raise ValueError(f"{label}: repeated category row for {key}")
-        if value<0:
-            raise ValueError(f"{label}: negative value for {key}")
-        records[key]=value
+
+        if pending_name:
+            combined=pending_name+" "+candidate
+            combined_key=_port_name_key(combined)
+            if combined_key in _NORMALISED_PORT_ALIASES:
+                active_port=_NORMALISED_PORT_ALIASES[combined_key]
+                pending_name=""
+                continue
+            if any(alias.startswith(combined_key) for alias in _NORMALISED_PORT_ALIASES if combined_key):
+                pending_name=combined
+                continue
+            pending_name=""
+
+        key=_port_name_key(candidate)
+        if key in _NORMALISED_PORT_ALIASES:
+            active_port=_NORMALISED_PORT_ALIASES[key]
+            pending_name=""
+            continue
+
+        if key and any(alias.startswith(key) for alias in _NORMALISED_PORT_ALIASES):
+            # Handle labels split across PDF text lines (e.g. "New" / "Mangalore").
+            pending_name=candidate
 
     expected={(port,category) for port in PORTS for category in ("overseas","coastal")}
     if set(records)!=expected:
         missing=sorted(expected-set(records))
         raise ValueError(f"{label}: row-text parser found {len(records)}/24 values; missing={missing}")
     return records
-
 
 def parse_pdf(content,month,url):
     label=month.strftime("%B %Y")
