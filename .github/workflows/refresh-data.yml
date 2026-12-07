@@ -1,0 +1,32 @@
+name: Refresh MoPSW monthly cargo data
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/refresh_data.py'
+      - '.github/workflows/refresh-data.yml'
+permissions:
+  contents: write
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Discover, download, parse and validate Ministry reports
+        run: python scripts/refresh_data.py
+      - name: Commit validated dataset and JSON feed
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add data/portcast_data.csv data/portcast_api.json data/refresh_log.csv
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh validated MoPSW cargo data"
+            git push
+          fi
