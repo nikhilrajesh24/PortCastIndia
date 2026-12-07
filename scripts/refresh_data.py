@@ -11,15 +11,18 @@ from bs4 import BeautifulSoup
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=ROOT/"data"; CSV=DATA/"portcast_data.csv"; API=DATA/"portcast_api.json"; LOG=DATA/"refresh_log.csv"
-ARCHIVES=["https://shipmin.gov.in/publication/trw-publication","https://shipmin.gov.in/en/publication/trw-publication"]
+ARCHIVES=["https://shipmin.gov.in/publication/trw-publication","https://shipmin.gov.in/en/publication/trw-publication","https://shipmin.gov.in/division/archieve/transport-research"]
 START=pd.Timestamp("2023-11-01")
 PORTS=["Deendayal","Paradip","Visakhapatnam","Kamarajar","Chennai","V.O. Chidambaranar","Cochin","New Mangalore","Mormugao","Mumbai","JNPA","SMP Kolkata"]
 ALIASES={"deendayal":"Deendayal","kandla":"Deendayal","paradip":"Paradip","visakhapatnam":"Visakhapatnam","vpa":"Visakhapatnam","vizag":"Visakhapatnam","kamarajar":"Kamarajar","ennore":"Kamarajar","chennai":"Chennai","v.o.c.":"V.O. Chidambaranar","v.o.c":"V.O. Chidambaranar","voc":"V.O. Chidambaranar","v.o. chidambaranar":"V.O. Chidambaranar","cochin":"Cochin","kochi":"Cochin","new mangalore":"New Mangalore","mormugao":"Mormugao","mumbai":"Mumbai","jnpa":"JNPA","jawaharlal nehru":"JNPA","smp kolkata":"SMP Kolkata"}
 MONTHS={m.lower():i for i,m in enumerate(["January","February","March","April","May","June","July","August","September","October","November","December"],1)}
 
 def month_from_text(text):
-    m=re.search(r"\b(January|February|March|April|May|June|July|August|September|October|November|December)\b\D{0,18}(20\d{2})",text,re.I)
-    return pd.Timestamp(int(m.group(2)),MONTHS[m.group(1).lower()],1) if m else None
+    m=re.search(r"\b(January|February|March|April|May|June|July|August|September|Septmber|October|November|December)\b\D{0,18}(20\d{2})",text,re.I)
+    if not m:
+        return None
+    month_name = "september" if m.group(1).lower() == "septmber" else m.group(1).lower()
+    return pd.Timestamp(int(m.group(2)),MONTHS[month_name],1)
 
 def discover_reports(session,max_pages=20):
     found={}
