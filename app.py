@@ -3,6 +3,7 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 import plotly.express as px
+import requests
 
 st.set_page_config(page_title="PortCast India", page_icon="⚓", layout="wide")
 
@@ -14,11 +15,27 @@ EXPECTED_PORTS = [
 ]
 
 st.title("⚓ PortCast India")
-st.caption("Multivariate monthly cargo forecasting across India's major ports")
+st.caption("Automatic monthly data refresh and multivariate forecasting across India's 12 major ports")
 st.info(
-    "This app is designed around one consolidated Ministry of Ports dataset. "
-    "It does not call multiple external APIs. Upload a validated monthly panel to begin."
+    "PortCast automatically retrieves its maintained data feed over HTTPS. GitHub Actions "
+    "refreshes the feed from official Ministry monthly reports. No CSV upload, column "
+    "mapping, API key or paid service is required."
 )
+
+DATA_API_URL = "https://raw.githubusercontent.com/nikhilrajesh24/PortCastIndia/main/data/portcast_api.json"
+SOURCE_ARCHIVE_URL = "https://shipmin.gov.in/publication/trw-publication"
+
+@st.cache_data(ttl=900, show_spinner=False)
+def fetch_live_data(url):
+    response = requests.get(url, timeout=25, headers={"User-Agent": "PortCastIndia/1.0"})
+    response.raise_for_status()
+    payload = response.json()
+    if not isinstance(payload, dict) or "records" not in payload:
+        raise ValueError("The PortCast data feed returned an invalid JSON structure.")
+    frame = pd.DataFrame(payload["records"])
+    if frame.empty:
+        raise ValueError("The automatic data feed has not completed its first refresh yet.")
+    return frame, payload
 
 def clean_data(raw):
     df = raw.copy()
@@ -215,41 +232,36 @@ def evaluate_models(panel, horizon, test_months, lags):
     return pd.DataFrame(results), pred_store
 
 with st.sidebar:
-    st.header("Data")
-    uploaded=st.file_uploader("Upload consolidated CSV",type=["csv"])
-    st.caption("Required columns: date, port, overseas_cargo_tonnes, coastal_cargo_tonnes. Optional: total_cargo_tonnes, data_status, source_report.")
+    st.header("Live data")
+    st.caption("Source: MoPSW TRW monthly major-port reports")
+    st.caption("Daily archive check; new observations are monthly")
+    if st.button("Check for latest data"):
+        fetch_live_data.clear()
+        st.rerun()
     st.divider()
     st.header("Forecast settings")
     horizon=st.selectbox("Forecast horizon (months)",[1,2,3],index=0)
     lags=st.selectbox("ML lag window",[2,3,6,12],index=1)
     test_months=st.slider("Backtest window (months)",min_value=6,max_value=24,value=12,step=3)
 
-if uploaded is None:
-    st.subheader("Start with your consolidated Ministry dataset")
-    st.write("Upload a CSV to inspect data quality, compare multivariate models and generate forecasts.")
-    st.markdown("**Expected format**")
-    template=pd.DataFrame(columns=REQUIRED+OPTIONAL)
-    st.dataframe(template, use_container_width=True)
-    st.download_button("Download CSV template",template.to_csv(index=False).encode("utf-8"),
-                       file_name="portcast_data_template.csv",mime="text/csv")
-    st.markdown("""
-    **Current project design**
-    - One source: Ministry of Ports monthly cargo reports
-    - 12 major-port authorities
-    - Two jointly modelled variables per port: overseas and coastal cargo
-    - Total cargo is calculated as overseas + coastal; it is not fed back as an independent feature
-    - Statistical model: VAR
-    - ML model: pooled multi-output Random Forest
-    - Evaluation: expanding-window chronological backtesting
-    """)
+try:
+    raw, feed_meta = fetch_live_data(DATA_API_URL)
+    df=clean_data(raw)
+except requests.HTTPError:
+    st.error("The automatic data feed is not available yet. The initial GitHub Actions refresh must complete successfully before forecasts can run.")
+    st.caption(f"Feed URL: {DATA_API_URL}")
+    st.caption(f"Source archive: {SOURCE_ARCHIVE_URL}")
+    st.stop()
+except Exception as e:
+    st.error(f"Could not load automatic Ministry data: {e}")
+    st.caption("Check the latest GitHub Actions refresh run for details.")
     st.stop()
 
-try:
-    raw=pd.read_csv(uploaded)
-    df=clean_data(raw)
-except Exception as e:
-    st.error(f"Could not read this file: {e}")
-    st.stop()
+st.caption(
+    f"Latest processed report: {feed_meta.get('latest_report_month', 'unknown')} | "
+    f"Generated UTC: {feed_meta.get('generated_at_utc', 'unknown')} | "
+    f"Records: {feed_meta.get('record_count', len(df))}"
+)
 
 metrics, audited=audit_data(df)
 c1,c2,c3,c4=st.columns(4)
