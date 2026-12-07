@@ -1,5 +1,5 @@
 import pandas as pd
-from scripts.refresh_data import PORTS, ALIASES, month_from_text
+from scripts.refresh_data import PORTS, ALIASES, month_from_text, find_month_column
 
 def test_month_from_report_title():
     assert month_from_text("Monthly Cargo Traffic handled at Major Ports during September 2026") == pd.Timestamp("2026-09-01")
@@ -16,3 +16,17 @@ def test_kolkata_child_units_are_excluded():
 def test_port_aliases():
     assert ALIASES["jawaharlal nehru"] == "JNPA"
     assert ALIASES["voc"] == "V.O. Chidambaranar"
+
+def test_multirow_month_header_is_combined():
+    table = [
+        ["S. No.", "Name of Ports", "Cargo type", "November 2024 (P)", "November 2025 (A)", "November 2025 (A)"],
+        ["(1)", "(2)", "(3)", "Cargo handled", "Cargo handled", "Percent share"],
+    ]
+    assert find_month_column(table, pd.Timestamp("2025-11-01")) == (4, "Advance estimate")
+
+def test_legacy_header_month_value_column():
+    table = [
+        ["S. No.", "Name of Ports", "Cargo category", "November 2022 (P)", "% share", "November 2023 (P)", "% share"],
+        ["", "", "", "Cargo handled", "", "Cargo handled", ""],
+    ]
+    assert find_month_column(table, pd.Timestamp("2023-11-01")) == (5, "Provisional estimate")
