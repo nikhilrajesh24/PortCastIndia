@@ -43,6 +43,14 @@ def discover_reports(session,max_pages=20):
             if not seen and page>1: break
     return sorted(found.values(),key=lambda x:x["month"])
 
+def has_monthly_cargo_table(text):
+    # Text extraction can insert spaces around "Port-wise"; allow those variants.
+    return bool(re.search(
+        r"TABLE\s*[-–]?\s*1\s*:\s*Major\s+Port\s*[-–]?\s*wise\s+Monthly\s+Cargo\s*handled",
+        text, re.I
+    ))
+
+
 def find_month_column(table, month):
     """Combine multi-row PDF headers and identify the report-month cargo value column."""
     label=month.strftime("%B")
@@ -76,8 +84,8 @@ def parse_pdf(content,month,url):
     status="Status not labelled"
     with pdfplumber.open(io.BytesIO(content)) as pdf:
         full="\n".join(page.extract_text() or "" for page in pdf.pages)
-        modern=bool(re.search(r"TABLE\s*[-–]?\s*1\s*:\s*Major Port-wise Monthly Cargo handled",full,re.I))
-        legacy=bool(re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT-WISE MONTHLY CARGO TRAFFIC HANDLED",full,re.I))
+        modern=has_monthly_cargo_table(full)
+        legacy=bool(re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT\s*[-–]?\s*WISE\s+MONTHLY\s+CARGO\s+TRAFFIC\s+HANDLED",full,re.I))
         if not (modern or legacy):
             raise ValueError(f"{label}: expected monthly major-port table missing")
         scale=1000.0 if re.search(r"in\s*['’]?000['’]?\s*tonnes",full,re.I) else 1.0
