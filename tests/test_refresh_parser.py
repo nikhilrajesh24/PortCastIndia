@@ -9,12 +9,15 @@ def synthetic_table(table_format, month, target_index, deendayal_coastal):
              else "TABLE-1 : Major Port-wise Monthly Cargo handled"]
     lines.append(month.strftime("%B %Y"))
     for serial, port in enumerate(TABLE_PORT_ORDER, start=1):
-        lines.extend([
-            str(serial), port,
-            f"Overseas 5000 10.0 6000 11.0 50000 12.0",
-            f"Coastal 4000 8.0 {deendayal_coastal if port == 'Deendayal' else 9000} 9.0 30000 7.0",
-            "Total",
-        ])
+        if table_format == "legacy":
+            overseas_row = "Overseas 5000 10.0 6000 11.0 50000 12.0"
+            coastal_target = deendayal_coastal if port == "Deendayal" else 9000
+            coastal_row = f"Coastal 4000 8.0 {coastal_target} 9.0 30000 7.0"
+        else:
+            overseas_row = "Overseas 5000 6000 11.0 10.0 50000 12.0"
+            coastal_target = deendayal_coastal if port == "Deendayal" else 9000
+            coastal_row = f"Coastal 4000 {coastal_target} 9.0 10.0 30000 7.0"
+        lines.extend([str(serial), port, overseas_row, coastal_row, "Total"])
         if serial == 1:
             # KDS and HDC detail rows follow SMP Kolkata; do not treat them
             # as independent authorities in the 12-port panel.
