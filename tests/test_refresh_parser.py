@@ -1,5 +1,5 @@
 import pandas as pd
-from scripts.refresh_data import PORTS, ALIASES, month_from_text, find_month_column
+from scripts.refresh_data import PORTS, ALIASES, month_from_text, find_month_column, has_monthly_cargo_table
 
 def test_month_from_report_title():
     assert month_from_text("Monthly Cargo Traffic handled at Major Ports during September 2026") == pd.Timestamp("2026-09-01")
@@ -30,3 +30,7 @@ def test_legacy_header_month_value_column():
         ["", "", "", "Cargo handled", "", "Cargo handled", ""],
     ]
     assert find_month_column(table, pd.Timestamp("2023-11-01")) == (5, "Provisional estimate")
+
+def test_official_heading_allows_port_wise_spacing():
+    assert has_monthly_cargo_table("TABLE-1 : Major Port -wise Monthly Cargo handled")
+    assert has_monthly_cargo_table("TABLE 1 : Major Port-wise Monthly Cargo handled")
