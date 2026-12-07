@@ -1,12 +1,8 @@
 name: Refresh MoPSW monthly cargo data
+# Automatic schedule paused: the historical PDF parser has not passed end-to-end
+# validation across the archive. Keep manual dispatch available only for testing.
 on:
-  schedule:
-    - cron: '17 3 * * *'
   workflow_dispatch:
-  push:
-    paths:
-      - 'scripts/refresh_data.py'
-      - '.github/workflows/refresh-data.yml'
 permissions:
   contents: write
 jobs:
@@ -19,9 +15,9 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Discover, download, parse and validate Ministry reports
+      - name: Experimental refresh (manual only)
         run: python scripts/refresh_data.py
-      - name: Commit validated dataset and JSON feed
+      - name: Commit verified data feed
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
