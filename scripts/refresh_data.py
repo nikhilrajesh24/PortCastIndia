@@ -43,57 +43,105 @@ def discover_reports(session,max_pages=20):
             if not seen and page>1: break
     return sorted(found.values(),key=lambda x:x["month"])
 
+def find_month_column(table, month):
+    """Combine multi-row PDF headers and identify the report-month cargo value column."""
+    label=month.strftime("%B")
+    year=str(month.year)
+    max_cols=max((len(row) for row in table[:10]),default=0)
+    flattened=[]
+    for col in range(max_cols):
+        flattened.append(" ".join(
+            " ".join(str(row[col] or "").replace("\n"," ").split())
+            for row in table[:10] if col<len(row)
+        ).lower())
+    pattern=re.compile(rf"\b{re.escape(label)}\s*,?\s*{year}\s*\(([ap])\)",re.I)
+    for index, header in enumerate(flattened):
+        if pattern.search(header) and re.search(r"cargo\s*handled",header,re.I) and not re.search(r"percent\s*share",header,re.I):
+            return index, ("Advance estimate" if pattern.search(header).group(1).lower()=="a" else "Provisional estimate")
+    # Legacy TABLE-A November 2023 layout: multi-row header is flattened
+    # inconsistently by some PDF extractors. Its published report-month data
+    # column is fixed at zero-based index 5 (S.No, port, category, old month,
+    # old-month share, report month).
+    if re.search(r"TABLE\s*[-–]?\s*A", " ".join(flattened), re.I):
+        for index, header in enumerate(flattened):
+            if pattern.search(header):
+                return index, ("Advance estimate" if pattern.search(header).group(1).lower()=="a" else "Provisional estimate")
+        return 5, "Provisional estimate"
+    return None, "Status not labelled"
+
+
 def parse_pdf(content,month,url):
-    label=month.strftime("%B %Y"); values={}; status="Status not labelled"
+    label=month.strftime("%B %Y")
+    records={}
+    status="Status not labelled"
     with pdfplumber.open(io.BytesIO(content)) as pdf:
-        full="\n".join(p.extract_text() or "" for p in pdf.pages)
+        full="\n".join(page.extract_text() or "" for page in pdf.pages)
         modern=bool(re.search(r"TABLE\s*[-–]?\s*1\s*:\s*Major Port-wise Monthly Cargo handled",full,re.I))
         legacy=bool(re.search(r"TABLE\s*[-–]?\s*A\s*:\s*PORT-WISE MONTHLY CARGO TRAFFIC HANDLED",full,re.I))
-        if not (modern or legacy): raise ValueError(f"{label}: expected monthly port table missing")
+        if not (modern or legacy):
+            raise ValueError(f"{label}: expected monthly major-port table missing")
         scale=1000.0 if re.search(r"in\s*['’]?000['’]?\s*tonnes",full,re.I) else 1.0
-        tables=[]
-        for p in pdf.pages: tables.extend(p.extract_tables() or [])
-        selected=None; mcol=None; ccol=2
-        for table in tables:
-            for row in table[:10]:
-                cells=[" ".join(str(x or "").replace("\n"," ").split()) for x in row]
-                for i,cell in enumerate(cells):
-                    match=re.search(rf"\b{re.escape(label)}\s*\(([AP])\).*Cargo handled",cell,re.I)
-                    if match:
-                        selected=table; mcol=i
-                        status="Advance estimate" if match.group(1).upper()=="A" else "Provisional estimate"
-                        for j,h in enumerate(cells):
-                            if re.search(r"category|cargo type",h,re.I): ccol=j
-                        break
-                if selected is not None: break
-            if selected is not None: break
-        if selected is None: raise ValueError(f"{label}: report-month column not found")
-        active=None
+        candidate_tables=[]
+        for page in pdf.pages:
+            candidate_tables.extend(page.extract_tables() or [])
+        selected=None
+        month_col=None
+        for table in candidate_tables:
+            found_col, found_status=find_month_column(table,month)
+            if found_col is not None:
+                selected=table
+                month_col=found_col
+                status=found_status
+                break
+        if selected is None:
+            raise ValueError(f"{label}: report-month Cargo handled column not found in extracted table")
+        # Cargo category is the third logical column in both report formats.
+        category_col=2
+        active_port=None
         for row in selected:
-            cells=[" ".join(str(x or "").replace("\n"," ").split()).strip() for x in row]
-            if len(cells)<=max(mcol,ccol,1): continue
-            cat=cells[ccol].lower()
-            if cat not in {"overseas","coastal"}: continue
-            port_cell=cells[1]
+            cells=[" ".join(str(value or "").replace("\n"," ").split()).strip() for value in row]
+            if len(cells)<=max(month_col,category_col,1):
+                continue
+            category=cells[category_col].lower()
+            if category not in {"overseas","coastal"}:
+                continue
+            port_cell=cells[1].strip().lower()
+            port_key=re.sub(r"\s+port(?:\s+authority)?$","",port_cell)
             if port_cell:
-                key=port_cell.lower().strip()
-                if key in {"kds","hdc"}: active=None
-                elif key in ALIASES: active=ALIASES[key]
-                elif key not in {"", "name of ports"}: active=None
-            if active is None: continue
-            num=cells[mcol].replace(",","").strip()
-            if not re.fullmatch(r"-?\d+(?:\.\d+)?",num): continue
-            pair=(active,cat)
-            if pair in values: raise ValueError(f"{label}: duplicate row {pair}")
-            values[pair]=float(num)*scale
-    expected={(p,c) for p in PORTS for c in ("overseas","coastal")}
-    if set(values)!=expected:
-        raise ValueError(f"{label}: extracted {len(values)}/24 rows; missing={sorted(expected-set(values))}; unexpected={sorted(set(values)-expected)}")
+                if port_key in {"kds","hdc"}:
+                    active_port=None
+                elif port_key in ALIASES:
+                    active_port=ALIASES[port_key]
+                elif port_key not in {"","name of ports"}:
+                    active_port=None
+            if active_port is None:
+                continue
+            token=cells[month_col].replace(",","").strip()
+            if not re.fullmatch(r"-?\d+(?:\.\d+)?",token):
+                continue
+            key=(active_port,category)
+            if key in records:
+                raise ValueError(f"{label}: duplicate port/category row {key}")
+            records[key]=float(token)*scale
+    expected={(port,cat) for port in PORTS for cat in ("overseas","coastal")}
+    if set(records)!=expected:
+        missing=sorted(expected-set(records))
+        raise ValueError(f"{label}: parsed {len(records)}/24 monthly values; missing={missing}")
     rows=[]
-    for p in PORTS:
-        o=values[(p,"overseas")]; c=values[(p,"coastal")]
-        if min(o,c)<0: raise ValueError(f"{label}: negative cargo value for {p}")
-        rows.append({"date":month.strftime("%Y-%m-%d"),"port":p,"overseas_cargo_tonnes":o,"coastal_cargo_tonnes":c,"total_cargo_tonnes":o+c,"data_status":status,"source_report":url})
+    for port in PORTS:
+        overseas=records[(port,"overseas")]
+        coastal=records[(port,"coastal")]
+        if overseas<0 or coastal<0:
+            raise ValueError(f"{label}: negative cargo value for {port}")
+        rows.append({
+            "date":month.strftime("%Y-%m-%d"),
+            "port":port,
+            "overseas_cargo_tonnes":overseas,
+            "coastal_cargo_tonnes":coastal,
+            "total_cargo_tonnes":overseas+coastal,
+            "data_status":status,
+            "source_report":url,
+        })
     return pd.DataFrame(rows)
 
 def refresh():
