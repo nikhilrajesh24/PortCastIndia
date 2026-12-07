@@ -28,6 +28,7 @@ def synthetic_table(table_format, month, target_index, deendayal_coastal):
         "Overseas 46724 77.2 55001 77.6",
         "Coastal 13803 22.8 15877 22.4",
         "Total",
+        "3",  # PDF page number may look like a repeated port serial after the table.
     ])
     return "\n".join(lines)
 
