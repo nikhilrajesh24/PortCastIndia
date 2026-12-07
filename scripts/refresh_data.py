@@ -210,7 +210,7 @@ def parse_pdf(content,month,url):
                 continue
             table_format="legacy" if legacy else "modern"
             title_match=re.search(
-                r"TABLE\\s*[-–]?\\s*(?:A|1)\\s*:",
+                r"TABLE\s*[-–]?\s*(?:A|1)\s*:",
                 page_text,re.I
             )
             table_text=page_text[title_match.start():] if title_match else page_text
