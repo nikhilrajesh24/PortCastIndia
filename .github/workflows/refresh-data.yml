@@ -1,12 +1,8 @@
 name: Refresh MoPSW monthly cargo data
-# Daily schedule remains paused until the historical row-text parser passes
-# a full end-to-end archive backfill. Parser changes trigger one integration run.
+# Manual only. The PDF ingestion pipeline has not passed reliable end-to-end
+# validation across historical reports. Do not automate data publication.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - 'scripts/refresh_data.py'
-      - '.github/workflows/refresh-data.yml'
 permissions:
   contents: write
 jobs:
@@ -19,9 +15,9 @@ jobs:
           python-version: '3.11'
           cache: pip
       - run: pip install -r requirements.txt
-      - name: Discover, download, parse and validate Ministry reports
+      - name: Experimental refresh (manual only)
         run: python scripts/refresh_data.py
-      - name: Commit validated dataset and JSON feed
+      - name: Commit validated data feed
         run: |
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
